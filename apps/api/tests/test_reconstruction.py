@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import httpx
@@ -11,19 +12,17 @@ from recall_api.services import reconstruction as rec
 
 
 class FakeProvider:
+    """Test double. Never reports itself as live."""
     name = "fake"
 
     def __init__(self, payload):
         self.payload = payload
-        self.last_user = None
 
     def complete_json(self, system, user, schema, max_tokens):
-        self.last_user = user
         return ModelResult(json.dumps(self.payload), "fake-1", 10, 5, "stop")
 
 
 def _events(n):
-    from datetime import datetime, timezone
     return [SimpleNamespace(id=f"e{i}", content=f"event {i}", occurred_at=datetime(2026, 12, 1, tzinfo=timezone.utc)) for i in range(n)]
 
 
@@ -37,8 +36,7 @@ def test_validate_output_drops_unknown_evidence_ids():
 
 
 def test_budget_truncation_is_reported_as_partial():
-    events = _events(50)
-    kept, omitted = rec.fit_to_budget(events, budget=200)
+    kept, omitted = rec.fit_to_budget(_events(50), budget=200)
     assert 0 < len(kept) < 50 and omitted == 50 - len(kept)
 
 
@@ -47,15 +45,13 @@ def test_reconstruct_reports_partial_coverage_and_rejects_fake_ids():
     provider = FakeProvider({"summary": "s", "facts": [{"text": "f", "evidence_ids": ["e0", "invented"]}],
                              "inferences": [], "unresolved": [], "conflicts": []})
     out = rec.reconstruct(provider, settings, "history?", _events(3), omitted_before_budget=2)
-    assert out["coverage"] == "partial"
-    assert out["events_omitted"] == 2
+    assert out["coverage"] == "partial" and out["events_omitted"] == 2
     assert out["rejected_evidence_ids"] == ["invented"]
     assert out["answer"]["facts"][0]["evidence_ids"] == ["e0"]
 
 
 def test_event_content_is_wrapped_as_untrusted_data():
-    prompt = rec.build_user_prompt("q", _events(1))
-    assert '<event id="e0"' in prompt
+    assert '<event id="e0"' in rec.build_user_prompt("q", _events(1))
 
 
 def test_subq_provider_posts_to_chat_completions_and_surfaces_errors():
@@ -69,8 +65,7 @@ def test_subq_provider_posts_to_chat_completions_and_surfaces_errors():
 
     client = httpx.Client(base_url="https://api.subq.ai/v1", transport=httpx.MockTransport(handler),
                           headers={"Authorization": "Bearer k"})
-    settings = Settings(subq_api_key="k")
-    prov = SubQSavantProvider(settings, client=client)
+    prov = SubQSavantProvider(Settings(subq_api_key="k"), client=client)
     with pytest.raises(ProviderError):
         prov.complete_json("sys", "usr", {"type": "object"}, 100)
     assert seen["url"] == "https://api.subq.ai/v1/chat/completions"
