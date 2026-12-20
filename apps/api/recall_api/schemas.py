@@ -3,6 +3,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+MemoryType = Literal["fact", "preference", "decision", "goal", "procedure", "event", "experience", "entity", "relationship"]
+
 
 class Envelope(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -34,7 +36,7 @@ class AgentOut(Envelope):
 class MemoryCreate(BaseModel):
     agent_id: str
     content: str = Field(min_length=1, max_length=20_000)
-    type: Literal["fact", "preference", "decision", "goal", "procedure", "event"] = "fact"
+    type: MemoryType = "fact"
     external_id: str | None = Field(default=None, max_length=200, description="Idempotency key")
     occurred_at: datetime | None = None
     importance: float = Field(default=0.5, ge=0, le=1)
@@ -79,15 +81,23 @@ class RecallRequest(BaseModel):
     query: str = Field(min_length=1, max_length=2000)
     limit: int = Field(default=10, ge=1, le=100)
     as_of: datetime | None = Field(default=None, description="Return memories valid at this time")
+    memory_types: list[MemoryType] | None = None
+    min_confidence: float = Field(default=0.0, ge=0, le=1)
 
 
 class RecallHit(BaseModel):
     memory: MemoryOut
     score: float
+    breakdown: dict
+    source: dict
 
 
 class RecallResponse(BaseModel):
-    mode: Literal["fast"] = "fast"
+    mode: Literal["hybrid"] = "hybrid"
+    semantic_used: bool
+    embedder: str | None
+    candidates_considered: int
+    truncated: bool
     hits: list[RecallHit]
 
 
@@ -99,11 +109,43 @@ class ReconstructRequest(BaseModel):
     max_events: int = Field(default=2000, ge=1, le=20_000)
 
 
-class ReconstructResponse(BaseModel):
-    mode: Literal["deep"] = "deep"
-    model_id: str
-    events_considered: int
-    events_omitted: int
-    coverage: Literal["complete", "partial"]
-    answer: dict
-    rejected_evidence_ids: list[str]
+class ExtractRequest(BaseModel):
+    event_ids: list[str] | None = Field(default=None, max_length=5000)
+    since: datetime | None = None
+    until: datetime | None = None
+
+
+class EmbedRequest(BaseModel):
+    memory_ids: list[str] | None = Field(default=None, max_length=5000)
+    reembed: bool = False
+
+
+class ResolveRequest(BaseModel):
+    action: Literal["confirm_supersede", "dismiss"]
+
+
+class RelationshipOut(Envelope):
+    id: str
+    agent_id: str
+    source_memory_id: str
+    target_memory_id: str
+    relation_type: str
+    status: str
+    confidence: float
+    origin: str
+    evidence_event_ids: list | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class JobOut(Envelope):
+    id: str
+    agent_id: str | None
+    kind: str
+    status: str
+    attempts: int
+    max_attempts: int
+    result: dict | None
+    last_error: str | None
+    created_at: datetime
+    updated_at: datetime
