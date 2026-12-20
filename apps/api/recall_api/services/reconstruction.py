@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from recall_api.config import Settings
 from recall_api.models import SourceEvent
-from recall_api.providers.base import LLMProvider, ModelResult, ProviderError
+from recall_api.providers.base import LLMProvider, ModelResult
 
 SYSTEM_PROMPT = """You reconstruct the history of an AI agent from its recorded events.
 Rules:
@@ -17,29 +17,22 @@ Rules:
 - Report unresolved questions and conflicting evidence. Never invent missing history.
 Return JSON matching the schema."""
 
-
-def _cited_item(text_key: str) -> dict[str, Any]:
-    return {
-        "type": "object",
-        "additionalProperties": False,
-        "required": [text_key, "evidence_ids"],
-        "properties": {
-            text_key: {"type": "string"},
-            "evidence_ids": {"type": "array", "items": {"type": "string"}},
-        },
-    }
-
-
 OUTPUT_SCHEMA: dict[str, Any] = {
     "type": "object",
     "additionalProperties": False,
     "required": ["summary", "facts", "inferences", "unresolved", "conflicts"],
     "properties": {
         "summary": {"type": "string"},
-        "facts": {"type": "array", "items": _cited_item("text")},
-        "inferences": {"type": "array", "items": _cited_item("text")},
+        "facts": {"type": "array", "items": {"type": "object", "additionalProperties": False,
+                  "required": ["text", "evidence_ids"],
+                  "properties": {"text": {"type": "string"}, "evidence_ids": {"type": "array", "items": {"type": "string"}}}}},
+        "inferences": {"type": "array", "items": {"type": "object", "additionalProperties": False,
+                       "required": ["text", "evidence_ids"],
+                       "properties": {"text": {"type": "string"}, "evidence_ids": {"type": "array", "items": {"type": "string"}}}}},
         "unresolved": {"type": "array", "items": {"type": "string"}},
-        "conflicts": {"type": "array", "items": _cited_item("description")},
+        "conflicts": {"type": "array", "items": {"type": "object", "additionalProperties": False,
+                      "required": ["description", "evidence_ids"],
+                      "properties": {"description": {"type": "string"}, "evidence_ids": {"type": "array", "items": {"type": "string"}}}}},
     },
 }
 
@@ -107,6 +100,7 @@ def reconstruct(provider: LLMProvider, settings: Settings, query: str, events: l
     try:
         parsed = json.loads(result.content)
     except json.JSONDecodeError as exc:
+        from recall_api.providers.base import ProviderError
         raise ProviderError("Savant returned output that is not valid JSON") from exc
     cleaned, rejected = validate_output(parsed, {e.id for e in kept})
     omitted = omitted_before_budget + omitted_budget
