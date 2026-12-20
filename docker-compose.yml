@@ -15,7 +15,16 @@ services:
     env_file: [.env]
     environment:
       RECALL_DATABASE_URL: postgresql+psycopg://recall:recall@postgres:5432/recall
+      RECALL_REDIS_URL: redis://redis:6379/0
     depends_on: [postgres, redis]
     ports: ["8000:8000"]
+  worker:
+    build: ./apps/api
+    command: python -m recall_api.worker
+    env_file: [.env]
+    environment:
+      RECALL_DATABASE_URL: postgresql+psycopg://recall:recall@postgres:5432/recall
+      RECALL_REDIS_URL: redis://redis:6379/0
+    depends_on: [postgres, redis]
 volumes:
   pgdata:
